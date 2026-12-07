@@ -75,6 +75,8 @@ DATE_HOLE_RE = re.compile(r"\{\{date:([^}]*)\}\}")
 DONE_STAMP_RE = re.compile(r"\s*✅\s*\d{4}-\d{2}-\d{2}\s*$")
 MOVED_TO_RE = re.compile(r"\s*→\s*\[\[[^\]]+\]\]\s*$")
 MOVED_TARGET_RE = re.compile(r"→\s*\[\[(\d{4}-\d{2}-\d{2})\]\]")
+# A wikilink's target, without its #heading or |alias — what `open --link` finds.
+LINK_RE = re.compile(r"\[\[([^\]|#]+)[^\]]*\]\]")
 # Any bullet in the log section is a note, checkbox-shaped ones included — it
 # is what the file says, and the log is not ours to tidy.
 NOTE_RE = re.compile(r"^(?P<indent>\s*)- (?P<text>.*)$")
@@ -468,6 +470,9 @@ def tasks_in(cfg, path, day):
                 "status": m.group("status"),
                 "text": m.group("text"),
                 "clean": clean_text(m.group("text")),
+                # Links the line carries, the → migration link excluded — that
+                # one is a day, and `ageLabel` already reads it.
+                "links": LINK_RE.findall(clean_text(m.group("text"))),
                 "indent": len(m.group("indent")),
                 "ref": ref_for(cfg, path, i, lines[i]),
             })
@@ -902,8 +907,23 @@ def open_target(path, obsidian):
     return "obsidian://open?path=" + quote(str(path), safe="") if obsidian else str(path)
 
 
+def find_link(cfg, name):
+    """The note a [[name]] points at, resolved the way Obsidian does: a path
+    from the vault root if it is one, else the first file anywhere in the vault
+    with that basename. ponytail: first match wins; Obsidian prefers the
+    closest one, which only matters with duplicate names."""
+    vault = vault_path(cfg["vault"])
+    direct = vault / (name + ".md")
+    if direct.is_file():
+        return direct
+    hits = sorted(vault.rglob(Path(name).name + ".md"))
+    if not hits:
+        sys.exit("bujo: no note named %r in the vault" % name)
+    return hits[0]
+
+
 def cmd_open(cfg, args):
-    path = ensure_note(cfg, parse_when(args.when))
+    path = find_link(cfg, args.link) if args.link else ensure_note(cfg, parse_when(args.when))
     target = open_target(path, run_or_none(["xdg-mime", "query", "default",
                                             "x-scheme-handler/obsidian"]))
     subprocess.Popen(["xdg-open", target], start_new_session=True,
@@ -1081,6 +1101,7 @@ def main(argv=None):
 
     op = sub.add_parser("open", help="open a day's note in Obsidian")
     op.add_argument("when", nargs="?", default="")
+    op.add_argument("--link", help="open the note a [[wikilink]] names instead")
     op.set_defaults(fn=cmd_open)
 
     # raw_config: these three have to work when the vault is missing, since

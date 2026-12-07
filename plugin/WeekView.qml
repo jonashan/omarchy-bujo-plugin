@@ -92,8 +92,10 @@ Item {
 
   function isPast(d) { return iso(d) < iso(root.today) }
 
+  // A card has no room for a link, so [[note|alias]] reads as its alias.
   function label(row) {
-    return row.clean && row.clean.length > 0 ? row.clean : row.text
+    var t = row.clean && row.clean.length > 0 ? row.clean : row.text
+    return t.replace(/\[\[([^\]|]*)\|?([^\]]*)\]\]/g, function (m, a, b) { return b || a })
   }
 
   implicitHeight: board.implicitHeight

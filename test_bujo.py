@@ -641,6 +641,26 @@ def test_a_fresh_install_is_unset_rather_than_pointed_somewhere():
             assert False, "every other command must refuse an unset vault"
 
 
+def test_a_meeting_link_survives_done_and_resolves():
+    with tempfile.TemporaryDirectory() as root:
+        c = cfg_for(root)
+        today = date.today()
+        note = Path(root) / "04. Meetings" / "2026-12-07 - PR walkthrough.md"
+        note.parent.mkdir()
+        note.write_text("# x\n")
+
+        b.cmd_add(c, Args(text="09:00 - 10:00 - PR walkthrough", when=""))
+        row = b.today_tasks(c, today)[0]
+        b.cmd_edit(c, Args(ref=row["ref"], text=row["clean"] +
+                           " [[2026-12-07 - PR walkthrough|transcript]]"))
+        b.cmd_done(c, Args(ref=b.today_tasks(c, today)[0]["ref"]))
+
+        row = b.today_tasks(c, today)[0]
+        assert row["status"] == b.DONE
+        assert row["links"] == ["2026-12-07 - PR walkthrough"], row
+        assert b.find_link(c, row["links"][0]) == note
+
+
 if __name__ == "__main__":
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     real_config = b.CONFIG_PATH

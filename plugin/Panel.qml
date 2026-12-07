@@ -474,6 +474,26 @@ Panel {
     Util.execArgv([root.exe, "open", iso(root.viewDay)])
   }
 
+  // A [[note]] in a row is a link you can follow — a meeting's transcript,
+  // written there by whatever filed it. Same Obsidian-window rule as openDay.
+  function openLink(name) {
+    root.close()
+    Util.execArgv([root.exe, "open", "--link", name])
+  }
+
+  function followLink() {
+    if (current && current.links && current.links.length > 0) openLink(current.links[0])
+  }
+
+  // The row as drawn: escaped, with each [[target|alias]] an underlined link.
+  // label() stays the raw words, because that is what the edit field writes back.
+  function shown(row) {
+    var t = label(row).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    return t.replace(/\[\[([^\]|#]*)[^\]|]*\|?([^\]]*)\]\]/g, function (m, target, alias) {
+      return "<a href=\"" + target.replace(/"/g, "&quot;") + "\">" + (alias || target) + "</a>"
+    })
+  }
+
   function label(row) {
     return row.clean && row.clean.length > 0 ? row.clean : row.text
   }
@@ -570,6 +590,7 @@ Panel {
         }
         if (t === "e") root.beginEdit()
         else if (t === "o") root.openDay()
+        else if (t === "g") root.followLink()
         else if (t === "d") root.act("drop")
         else if (t === "m") root.actInteractive("move-interactive")
         else if (t === "a") root.actInteractive("add-interactive")
@@ -1022,6 +1043,7 @@ Panel {
                     { key: "d", what: "drop" },
                     { key: "m", what: "migrate" },
                     { key: "e", what: "edit" },
+                    { key: "g", what: "link" },
                     { key: "o", what: "obsidian" }
                   ]
                 : [
@@ -1035,6 +1057,7 @@ Panel {
                     { key: "e", what: "edit" },
                     { key: "a", what: "add" },
                     { key: "n", what: "note" },
+                    { key: "g", what: "link" },
                     { key: "o", what: "obsidian" },
                     { key: "s", what: "settings" }
                   ])
@@ -1079,6 +1102,13 @@ Panel {
         color: rowItem.hasCursor ? root.selBackground : "transparent"
       }
 
+      // Under the row, not over it: a Text takes only the presses that land
+      // on one of its links, so this still gets every other click.
+      MouseArea {
+        anchors.fill: parent
+        onClicked: root.cursor = rowItem.globalIndex
+      }
+
       Row {
         id: rowContent
         anchors.left: parent.left
@@ -1099,7 +1129,10 @@ Panel {
           anchors.verticalCenter: parent.verticalCenter
           width: parent.width - parent.spacing * 2 - Style.space(20) - ageText.width
           elide: Text.ElideRight
-          text: root.label(rowItem.modelData)
+          textFormat: Text.StyledText
+          text: root.shown(rowItem.modelData)
+          linkColor: Color.accent
+          onLinkActivated: function (link) { root.openLink(link) }
           color: rowItem.hasCursor ? Color.accent : (rowItem.receded ? root.dim : root.fg)
           font.family: Style.font.family
           font.pixelSize: Style.font.body
@@ -1120,10 +1153,6 @@ Panel {
         }
       }
 
-      MouseArea {
-        anchors.fill: parent
-        onClicked: root.cursor = rowItem.globalIndex
-      }
     }
   }
 }
