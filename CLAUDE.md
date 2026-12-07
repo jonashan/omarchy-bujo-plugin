@@ -126,6 +126,14 @@ todos together, and it reports days that have only a note — the grid has to
 know those exist. Colour is the point of that grid rather than the dates: an
 open todo on a past day is `urgent`, today's is `accent`.
 
+**The week board is `move` with a pointer.** `w` swaps the list for seven
+columns from one `list --week` scan; dropping a card (or Ctrl+h/l) is
+`bujo move ref DAY`, so the origin keeps its `[>]` and nothing new writes
+markdown. Only open cards drag — re-moving a `[>]` would orphan its copy.
+The drag is a ghost owned by `WeekView`, not the card, and the panel holds
+`weekRows` while one is in the air: the refresh rebuilds every card, the
+pressed one included.
+
 **Notes are records, not decisions — but they are editable.** `notes_in` earned
 its `ref` when `edit` arrived: a ref exists so a write can be verified, and
 there is now a write that reaches a log line. It still returns no status, and

@@ -822,6 +822,13 @@ def cmd_list(cfg, args):
     today = date.today()
     if args.dangling:
         rows = dangling(cfg, today)
+    elif args.week:
+        # One scan for the whole board; seven `--day` calls would be seven walks.
+        d = parse_when(args.week)
+        if d is None:
+            sys.exit("bujo: could not read a date from %r" % args.week)
+        monday = d - timedelta(days=d.weekday())
+        rows = scan(cfg, since=monday, until=monday + timedelta(days=6))
     elif args.day:
         d = parse_when(args.day)
         rows = tasks_in(cfg, note_path(cfg, d), d) if note_path(cfg, d).exists() else []
@@ -1027,6 +1034,7 @@ def main(argv=None):
     l = sub.add_parser("list", help="today plus everything dangling")
     l.add_argument("--day")
     l.add_argument("--dangling", action="store_true")
+    l.add_argument("--week", help="every todo Monday..Sunday of the week holding this day")
     l.add_argument("--json", action="store_true")
     l.set_defaults(fn=cmd_list)
 

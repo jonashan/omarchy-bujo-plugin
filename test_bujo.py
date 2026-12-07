@@ -241,6 +241,20 @@ def test_dangling_is_unbounded():
         assert [t["clean"] for t in late] == ["ancient debt"], late
 
 
+def test_week_is_monday_to_sunday_and_nothing_else():
+    import io, json, contextlib
+    with tempfile.TemporaryDirectory() as root:
+        c = cfg_for(root)
+        wed = date(2026, 12, 9)
+        for d, t in ((date(2026, 12, 6), "last sunday"), (date(2026, 12, 7), "monday"),
+                     (date(2026, 12, 13), "sunday"), (date(2026, 12, 14), "next monday")):
+            b.cmd_add(c, Args(text=t, when=d.isoformat()))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            b.cmd_list(c, Args(week=wed.isoformat(), day=None, dangling=False, json=True))
+        assert [r["clean"] for r in json.loads(out.getvalue())] == ["monday", "sunday"]
+
+
 def test_trailing_date_split():
     text, d = b.split_trailing_date("call the accountant friday")
     assert text == "call the accountant"

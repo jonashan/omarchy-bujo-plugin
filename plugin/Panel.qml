@@ -35,7 +35,9 @@ Panel {
   readonly property int openToday: todayRows.filter(function (r) { return r.status === " " }).length
 
   property int cursor: 0
-  readonly property var current: cursor >= 0 && cursor < actionable.length ? actionable[cursor] : null
+  readonly property var current: weekOpen
+    ? weekView.currentRow
+    : (cursor >= 0 && cursor < actionable.length ? actionable[cursor] : null)
 
   property date today: new Date()
 
@@ -78,6 +80,7 @@ Panel {
     cursor = 0
     dayOffset = 0
     calendarOpen = false
+    weekOpen = false
     editRow = null
     if (hostWidget) hostWidget.refresh()
     reloadView()
@@ -100,6 +103,7 @@ Panel {
   function reloadView() {
     if (!opened || settingsOpen) return
     if (calendarOpen) { loadMonth(); return }
+    if (weekOpen) { loadWeek(); return }
     if (!dayLoad.running && dayMode) {
       dayLoad.command = [root.exe, "list", "--day", iso(viewDay), "--json"]
       dayLoad.running = true
@@ -198,6 +202,59 @@ Panel {
       id: monthOut
       waitForEnd: true
       onStreamFinished: root.monthDays = root.parseList(monthOut.text)
+    }
+  }
+
+  // ---- the week board. One `list --week` call for all seven columns. The
+  //      refresh holds while a card is in the air: a new array rebuilds every
+  //      card, and the one under the pointer would take the drag down with it.
+
+  property bool weekOpen: false
+  property int weekOffset: 0
+  property var weekRows: []
+
+  readonly property date weekStart: {
+    var d = new Date(root.today)
+    d.setDate(d.getDate() - (d.getDay() + 6) % 7 + root.weekOffset * 7)
+    return d
+  }
+
+  function loadWeek() {
+    if (weekLoad.running) return
+    weekLoad.command = [root.exe, "list", "--week", iso(root.weekStart), "--json"]
+    weekLoad.running = true
+  }
+
+  function toggleWeek() {
+    weekOpen = !weekOpen
+    calendarOpen = false
+    if (!weekOpen) { keyCatcher.forceActiveFocus(); reloadView(); return }
+    weekOffset = 0
+    weekView.cursorCol = (root.today.getDay() + 6) % 7
+    weekView.cursorRow = 0
+    loadWeek()
+  }
+
+  function stepWeek(delta) {
+    root.weekOffset += delta
+    root.weekRows = []
+    loadWeek()
+  }
+
+  function moveTo(row, day) {
+    if (action.running) return
+    action.command = [root.exe, "move", row.ref, day]
+    action.running = true
+  }
+
+  Process {
+    id: weekLoad
+    running: false
+    command: []
+    stdout: StdioCollector {
+      id: weekOut
+      waitForEnd: true
+      onStreamFinished: if (!weekView.dragging) root.weekRows = root.parseList(weekOut.text)
     }
   }
 
@@ -437,7 +494,7 @@ Panel {
     bar: root.bar
     open: root.opened
     focusTarget: keyCatcher
-    contentWidth: panel.fittedContentWidth(Style.space(root.settingsOpen ? 420 : 360))
+    contentWidth: panel.fittedContentWidth(Style.space(root.settingsOpen ? 420 : (root.weekOpen ? 980 : 360)))
     contentHeight: panel.fittedContentHeight(column.implicitHeight)
 
     PanelKeyCatcher {
@@ -448,11 +505,15 @@ Panel {
       // field would otherwise never receive a letter — every one of them is
       // already a verb down in the list.
       blocked: (root.settingsOpen && settingsView.editing) || root.editRow !== null
+      // Ctrl+h/l: the keyboard's drag, one day at a time.
+      reorderableSideways: root.weekOpen && !root.settingsOpen
+      onReorderSidewaysRequested: function (dx) { weekView.shove(dx) }
 
       // Two axes, and the kit already delivers both: dy walks the list, dx
       // walks the days. dx was being thrown away until now.
       onMoveRequested: function (dx, dy) {
         if (root.settingsOpen) return
+        if (root.weekOpen) { weekView.moveCursor(dx, dy); return }
         if (root.calendarOpen) {
           if (dx !== 0) root.moveCalCursor(dx)
           if (dy !== 0) root.moveCalCursor(dy * 7)
@@ -477,6 +538,7 @@ Panel {
       onCloseRequested: {
         if (root.settingsOpen) root.toggleSettings()
         else if (root.calendarOpen) root.toggleCalendar()
+        else if (root.weekOpen) root.toggleWeek()
         else if (root.dayMode) root.goToday()
         else root.close()
       }
@@ -489,7 +551,17 @@ Panel {
       onTextKey: function (t) {
         if (t === "s") { root.toggleSettings(); return }
         if (root.settingsOpen) return
-        if (t === "c") { root.toggleCalendar(); return }
+        if (t === "w") { root.toggleWeek(); return }
+        if (t === "c") { if (root.weekOpen) root.toggleWeek(); root.toggleCalendar(); return }
+        if (root.weekOpen) {
+          if (t === "[") root.stepWeek(-1)
+          else if (t === "]") root.stepWeek(1)
+          else if (t === "t") { root.weekOffset = 0; root.loadWeek() }
+          else if (t === "e") root.beginEdit()
+          else if (t === "d") root.act("drop")
+          else if (t === "m") root.actInteractive("move-interactive")
+          return
+        }
         if (t === "t") { if (root.calendarOpen) root.toggleCalendar(); root.goToday(); return }
         if (root.calendarOpen) {
           if (t === "[") root.stepMonth(-1)
@@ -525,6 +597,11 @@ Panel {
             text: {
               if (root.settingsOpen) return "Settings"
               if (root.calendarOpen) return Qt.formatDate(root.calMonth, "MMMM yyyy")
+              if (root.weekOpen) {
+                var end = new Date(root.weekStart)
+                end.setDate(end.getDate() + 6)
+                return "Week of " + Qt.formatDate(root.weekStart, "d MMM") + " – " + Qt.formatDate(end, "d MMM")
+              }
               if (root.dayMode) return Qt.formatDate(root.viewDay, "ddd d MMM")
               return "Todo"
             }
@@ -540,7 +617,7 @@ Panel {
             anchors.left: title.right
             anchors.leftMargin: Style.space(8)
             anchors.baseline: title.baseline
-            visible: root.dayMode && !root.settingsOpen && !root.calendarOpen
+            visible: root.dayMode && !root.settingsOpen && !root.calendarOpen && !root.weekOpen
             text: root.dayOffset === -1 ? "yesterday" : (-root.dayOffset) + " days ago"
             color: root.dim
             font.family: Style.font.family
@@ -554,7 +631,7 @@ Panel {
             anchors.left: parent.left
             anchors.leftMargin: Style.space(3)
             anchors.baseline: title.baseline
-            visible: (root.dayMode || root.calendarOpen) && !root.settingsOpen
+            visible: (root.dayMode || root.calendarOpen || root.weekOpen) && !root.settingsOpen
             text: "‹"
             color: backMouse.containsMouse ? Color.accent : root.fg
             font.family: Style.font.family
@@ -566,19 +643,19 @@ Panel {
               anchors.margins: -Style.space(4)
               hoverEnabled: true
               cursorShape: Qt.PointingHandCursor
-              onClicked: root.calendarOpen ? root.stepMonth(-1) : root.stepDay(-1)
+              onClicked: root.weekOpen ? root.stepWeek(-1) : (root.calendarOpen ? root.stepMonth(-1) : root.stepDay(-1))
             }
           }
 
           Text {
             id: forwardChevron
             // Nothing to see past today on a day view; a month may step on.
-            readonly property bool live: root.calendarOpen || root.dayOffset < 0
+            readonly property bool live: root.calendarOpen || root.weekOpen || root.dayOffset < 0
 
-            anchors.left: root.calendarOpen ? title.right : sinceLabel.right
+            anchors.left: root.calendarOpen || root.weekOpen ? title.right : sinceLabel.right
             anchors.leftMargin: Style.space(7)
             anchors.baseline: title.baseline
-            visible: (root.dayMode || root.calendarOpen) && !root.settingsOpen
+            visible: (root.dayMode || root.calendarOpen || root.weekOpen) && !root.settingsOpen
             text: "›"
             color: !forwardChevron.live
               ? Util.alpha(Color.popups.text, 0.18)
@@ -593,7 +670,7 @@ Panel {
               hoverEnabled: forwardChevron.live
               enabled: forwardChevron.live
               cursorShape: Qt.PointingHandCursor
-              onClicked: root.calendarOpen ? root.stepMonth(1) : root.stepDay(1)
+              onClicked: root.weekOpen ? root.stepWeek(1) : (root.calendarOpen ? root.stepMonth(1) : root.stepDay(1))
             }
           }
 
@@ -612,7 +689,7 @@ Panel {
             anchors.right: settingsButton.left
             anchors.rightMargin: Style.space(8)
             anchors.baseline: title.baseline
-            visible: !root.settingsOpen && !root.calendarOpen && !root.dayMode
+            visible: !root.settingsOpen && !root.calendarOpen && !root.weekOpen && !root.dayMode
             text: Qt.formatDate(root.today, "ddd d MMM")
             color: root.dim
             font.family: Style.font.family
@@ -644,7 +721,7 @@ Panel {
         Item {
           width: parent.width
           height: todayHeader.implicitHeight
-          visible: root.todayRows.length > 0 && !root.settingsOpen && !root.calendarOpen && !root.dayMode
+          visible: root.todayRows.length > 0 && !root.settingsOpen && !root.calendarOpen && !root.weekOpen && !root.dayMode
 
           PanelSectionHeader { id: todayHeader; text: "TODAY" }
 
@@ -661,7 +738,7 @@ Panel {
 
         Column {
           width: parent.width
-          visible: root.todayRows.length > 0 && !root.settingsOpen && !root.calendarOpen && !root.dayMode
+          visible: root.todayRows.length > 0 && !root.settingsOpen && !root.calendarOpen && !root.weekOpen && !root.dayMode
 
           Repeater {
             model: root.todayRows
@@ -674,7 +751,7 @@ Panel {
         Item {
           width: parent.width
           height: lateHeader.implicitHeight
-          visible: root.lateRows.length > 0 && !root.settingsOpen && !root.calendarOpen && !root.dayMode
+          visible: root.lateRows.length > 0 && !root.settingsOpen && !root.calendarOpen && !root.weekOpen && !root.dayMode
 
           PanelSectionHeader { id: lateHeader; text: "DANGLING" }
 
@@ -691,7 +768,7 @@ Panel {
 
         Column {
           width: parent.width
-          visible: root.lateRows.length > 0 && !root.settingsOpen && !root.calendarOpen && !root.dayMode
+          visible: root.lateRows.length > 0 && !root.settingsOpen && !root.calendarOpen && !root.weekOpen && !root.dayMode
 
           Repeater {
             model: root.lateRows
@@ -704,7 +781,7 @@ Panel {
         Item {
           width: parent.width
           height: dayHeader.implicitHeight
-          visible: root.dayMode && root.dayTodos.length > 0 && !root.settingsOpen && !root.calendarOpen
+          visible: root.dayMode && root.dayTodos.length > 0 && !root.settingsOpen && !root.calendarOpen && !root.weekOpen
 
           PanelSectionHeader { id: dayHeader; text: "TODO" }
 
@@ -721,7 +798,7 @@ Panel {
 
         Column {
           width: parent.width
-          visible: root.dayMode && root.dayTodos.length > 0 && !root.settingsOpen && !root.calendarOpen
+          visible: root.dayMode && root.dayTodos.length > 0 && !root.settingsOpen && !root.calendarOpen && !root.weekOpen
 
           Repeater {
             model: root.dayTodos
@@ -735,7 +812,7 @@ Panel {
         Item {
           width: parent.width
           height: logHeader.implicitHeight
-          visible: root.dayNotes.length > 0 && !root.settingsOpen && !root.calendarOpen
+          visible: root.dayNotes.length > 0 && !root.settingsOpen && !root.calendarOpen && !root.weekOpen
 
           PanelSectionHeader { id: logHeader; text: "LOG" }
 
@@ -752,7 +829,7 @@ Panel {
 
         Column {
           width: parent.width
-          visible: root.dayNotes.length > 0 && !root.settingsOpen && !root.calendarOpen
+          visible: root.dayNotes.length > 0 && !root.settingsOpen && !root.calendarOpen && !root.weekOpen
 
           Repeater {
             model: root.dayNotes
@@ -813,6 +890,20 @@ Panel {
           }
         }
 
+        // ---- the week board, in place of the list.
+
+        WeekView {
+          id: weekView
+          width: parent.width
+          visible: root.weekOpen && !root.settingsOpen
+
+          weekStart: root.weekStart
+          today: root.today
+          rows: root.weekRows
+
+          onMoveRequested: function (row, day) { root.moveTo(row, day) }
+        }
+
         // ---- the calendar, in place of the list.
 
         CalendarView {
@@ -836,7 +927,7 @@ Panel {
 
         Text {
           width: parent.width
-          visible: root.actionable.length === 0 && !root.settingsOpen && !root.calendarOpen
+          visible: root.actionable.length === 0 && !root.settingsOpen && !root.calendarOpen && !root.weekOpen
           text: root.dayMode ? "Nothing on this day." : "Nothing dangling."
           color: root.dim
           font.family: Style.font.family
@@ -900,7 +991,20 @@ Panel {
           visible: !root.settingsOpen
 
           Repeater {
-            model: root.calendarOpen
+            model: root.weekOpen
+              ? [
+                  { key: "drag", what: "plan" },
+                  { key: "ctrl+h/l", what: "shove a day" },
+                  { key: "h/j/k/l", what: "move" },
+                  { key: "[ ]", what: "week" },
+                  { key: "x/⏎", what: "done" },
+                  { key: "d", what: "drop" },
+                  { key: "m", what: "migrate" },
+                  { key: "e", what: "edit" },
+                  { key: "t", what: "this week" },
+                  { key: "esc", what: "back" }
+                ]
+              : root.calendarOpen
               ? [
                   { key: "h/j/k/l", what: "move" },
                   { key: "[ ]", what: "month" },
@@ -924,6 +1028,7 @@ Panel {
                     { key: "j/k", what: "move" },
                     { key: "h", what: "yesterday" },
                     { key: "c", what: "calendar" },
+                    { key: "w", what: "week" },
                     { key: "m", what: "migrate" },
                     { key: "x/⏎", what: "done" },
                     { key: "d", what: "drop" },
